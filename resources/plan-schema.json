@@ -1,0 +1,114 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "DeckPlan",
+  "description": "Page-level deck plan produced from the paper spine; input to pptx_build.py",
+  "type": "object",
+  "required": ["case_id", "slide_limit", "pages"],
+  "properties": {
+    "case_id": {"type": "string"},
+    "audience": {"type": "string"},
+    "time_minutes": {"type": "number"},
+    "slide_limit": {"type": "integer", "minimum": 1, "maximum": 60},
+    "spine": {"type": "object", "description": "copy of spine.json main fields"},
+    "pages": {
+      "type": "array", "minItems": 1, "maxItems": 60,
+      "items": {"$ref": "#/definitions/page"}
+    },
+    "meta": {
+      "type": "object",
+      "properties": {
+        "footer": {"type": "string", "maxLength": 80},
+        "theme_fonts": {
+          "type": "object",
+          "properties": {
+            "major": {"$ref": "#/definitions/fonts"},
+            "minor": {"$ref": "#/definitions/fonts"}
+          }
+        },
+        "merge_notes": {"type": "array", "items": {"type": "string"}},
+        "template_notes": {"type": "string"}
+      }
+    }
+  },
+  "definitions": {
+    "fonts": {
+      "type": "object",
+      "properties": {"latin": {"type": "string"}, "ea": {"type": "string"}}
+    },
+    "sourceRef": {
+      "type": "object",
+      "required": ["kind", "id", "paper_page"],
+      "properties": {
+        "kind": {"enum": ["figure", "table", "section", "equation", "data", "quote"]},
+        "id": {"type": "string"},
+        "paper_page": {"type": "integer"},
+        "section": {"type": "string"},
+        "verbatim": {"type": "string"},
+        "note": {"type": "string"}
+      }
+    },
+    "page": {
+      "type": "object",
+      "required": ["purpose", "claim", "points", "notes", "sources"],
+      "properties": {
+        "purpose": {
+          "enum": ["title", "outline", "context", "question", "method",
+                   "result", "discussion", "limitation", "takeaway", "thanks", "section"]
+        },
+        "title": {"type": "string", "maxLength": 120},
+        "subtitle": {"type": "string", "maxLength": 200},
+        "claim": {"type": "string", "maxLength": 220},
+        "points": {
+          "type": "array", "maxItems": 5,
+          "items": {
+            "type": "object",
+            "required": ["text"],
+            "properties": {
+              "text": {"type": "string", "maxLength": 120},
+              "level": {"type": "integer", "minimum": 0, "maximum": 1},
+              "sources": {"type": "array", "items": {"$ref": "#/definitions/sourceRef"}}
+            }
+          }
+        },
+        "figures": {
+          "type": "array", "maxItems": 3,
+          "items": {
+            "type": "object",
+            "required": ["ref", "paper_page", "caption_verbatim", "display", "role"],
+            "properties": {
+              "ref": {"type": "string"},
+              "paper_page": {"type": "integer"},
+              "caption_verbatim": {"type": "string"},
+              "display": {"enum": ["image", "table_image", "omit_show_caption_only"]},
+              "role": {"enum": ["schematic", "experimental_data", "comparison", "photo", "unknown"]},
+              "annotation": {"type": "string"}
+            }
+          }
+        },
+        "notes": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+        "sources": {"type": "array", "items": {"$ref": "#/definitions/sourceRef"}},
+        "layout": {
+          "type": "object",
+          "properties": {
+            "name": {"type": "string"},
+            "index": {"type": "integer"},
+            "edit_existing_slide": {"type": "integer"},
+            "clear_existing": {"type": "boolean"},
+            "placeholders": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["idx", "role"],
+                "properties": {
+                  "idx": {"type": "integer"},
+                  "role": {"enum": ["title", "body", "subtitle", "figure1", "figure2", "caption", "footer"]},
+                  "font_size": {"type": "number"}
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

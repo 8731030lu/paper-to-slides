@@ -1,0 +1,40 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Result",
+  "description": "result.json written by make_result.py into the output directory; echoes the case output_contract",
+  "type": "object",
+  "required": ["case_id", "status", "output", "files"],
+  "properties": {
+    "case_id": {"type": "string"},
+    "status": {"enum": ["complete", "partial", "failed", "unknown"]},
+    "status_notes": {"type": "string"},
+    "output": {
+      "type": "object",
+      "description": "echo of every case.json output_contract field, values from contract_values.json"
+    },
+    "spine": {
+      "type": "object",
+      "properties": {
+        "question": {"type": "string"},
+        "gap": {"type": "string"},
+        "approach": {"type": "string"},
+        "main_results": {"type": "array", "items": {"type": "object"}},
+        "limitations": {"type": "array", "items": {"type": "object"}},
+        "unknown": {"type": "array", "items": {"type": "string"}},
+        "rationale": {"type": "string"}
+      }
+    },
+    "plan": {"type": "object", "description": "deck plan (plan-schema.json)"},
+    "evidence_map": {"type": "object", "description": "per-page evidence map (evidence-schema.json)"},
+    "uncertainty": {"type": "array", "items": {"type": "string"}},
+    "verification": {"type": "object", "description": "verify_report.json content"},
+    "render_record": {"type": "object", "description": "rendering tool, versions, fonts"},
+    "change_log": {"type": "array", "items": {"type": "string"}},
+    "files": {
+      "type": "array",
+      "items": {"type": "object", "properties": {
+        "path": {"type": "string"}, "size": {"type": "integer"}, "sha256_8": {"type": "string"}
+      }}
+    }
+  }
+}

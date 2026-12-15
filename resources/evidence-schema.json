@@ -1,0 +1,71 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "EvidenceMap",
+  "description": "Per-page evidence mapping: every page content back to paper locations",
+  "type": "object",
+  "required": ["case_id", "paper", "pages"],
+  "properties": {
+    "case_id": {"type": "string"},
+    "paper": {"type": "object", "properties": {
+      "file": {"type": "string"},
+      "page_count": {"type": "integer"},
+      "extraction": {"type": "string"}
+    }},
+    "pages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["slide", "claim", "sources"],
+        "properties": {
+          "slide": {"type": "integer"},
+          "purpose": {"type": "string"},
+          "title": {"type": "string"},
+          "claim": {"type": "string"},
+          "points": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["text", "sources"],
+              "properties": {
+                "text": {"type": "string"},
+                "sources": {"type": "array", "items": {"$ref": "#/definitions/sourceRef"}}
+              }
+            }
+          },
+          "figures": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["ref", "paper_page", "caption_verbatim", "shown"],
+              "properties": {
+                "ref": {"type": "string"},
+                "paper_page": {"type": "integer"},
+                "caption_verbatim": {"type": "string"},
+                "shown": {"enum": ["on_slide", "placeholder", "omitted"]},
+                "crop": {"type": "string"},
+                "confidence": {"type": "string"},
+                "role": {"type": "string"}
+              }
+            }
+          },
+          "notes_grounding": {"type": "array", "items": {"type": "string"}},
+          "sources": {"type": "array", "items": {"$ref": "#/definitions/sourceRef"}}
+        }
+      }
+    }
+  },
+  "definitions": {
+    "sourceRef": {
+      "type": "object",
+      "required": ["kind", "id", "paper_page"],
+      "properties": {
+        "kind": {"enum": ["figure", "table", "section", "equation", "data", "quote"]},
+        "id": {"type": "string"},
+        "paper_page": {"type": "integer"},
+        "section": {"type": "string"},
+        "verbatim": {"type": "string"},
+        "note": {"type": "string"}
+      }
+    }
+  }
+}
