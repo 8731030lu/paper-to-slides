@@ -1,0 +1,89 @@
+{
+  "case_id": "local-zh-001",
+  "audience": "语音识别方向研究生组会",
+  "time_minutes": 8,
+  "slide_limit": 6,
+  "spine": {"question": "能否完全去除循环结构，仅靠注意力机制完成语音识别？", "approach": "8 层编码器 + 8 层解码器，dmodel = 512，自注意力主干，正弦位置编码，训练 100,000 步。"},
+  "meta": {
+    "footer": "示例论文 · 本地中文案例验证",
+    "theme_fonts": {
+      "major": {"latin": "Calibri", "ea": "Microsoft YaHei"},
+      "minor": {"latin": "Calibri", "ea": "Microsoft YaHei"}
+    },
+    "merge_notes": [],
+    "template_notes": "同 EN 案例模板；版式 Title Slide 与 Title and Content。"
+  },
+  "pages": [
+    {
+      "purpose": "title",
+      "title": "基于注意力机制的低时延语音识别方法",
+      "subtitle": "张三、李四（示例论文 · 本地验证用）",
+      "claim": "基于注意力机制的低时延语音识别方法",
+      "points": [],
+      "figures": [],
+      "notes": ["开场：今天讲一篇去掉循环网络、只用注意力机制做语音识别的工作。", "Say：先记住两个数字——错误率从 12.4% 降到 8.7%，训练时间从 72 小时缩短到 12 小时。"],
+      "sources": [{"kind": "section", "id": "摘要", "paper_page": 1}],
+      "layout": {"name": "Title Slide", "placeholders": [{"idx": 0, "role": "title"}, {"idx": 1, "role": "subtitle"}]}
+    },
+    {
+      "purpose": "context",
+      "title": "研究背景与问题",
+      "claim": "循环网络的串行计算制约训练并行度与推理时延，注意力机制给出常数级计算路径",
+      "points": [
+        {"text": "循环神经网络按时间步串行计算，制约了语音识别的训练并行度与推理时延", "level": 0, "sources": [{"kind": "section", "id": "摘要", "paper_page": 1}]},
+        {"text": "主流系统用循环或卷积编码器，序列位置之间的信息传递随距离线性增长", "level": 0, "sources": [{"kind": "section", "id": "1 引言", "paper_page": 1}]},
+        {"text": "注意力机制此前只用于编码器-解码器连接处，尚未成为主干结构", "level": 0, "sources": [{"kind": "section", "id": "1 引言", "paper_page": 1}]}
+      ],
+      "figures": [],
+      "notes": ["过渡：先讲问题，再讲方法。", "Say：强调串行计算是根本瓶颈，批处理规模受限是直接后果。", "Q&A：为什么不用卷积——论文引言指出信息传递距离仍随层数线性增长。"],
+      "sources": [{"kind": "section", "id": "1 引言", "paper_page": 1}],
+      "layout": {"name": "Title and Content", "edit_existing_slide": 1, "clear_existing": true}
+    },
+    {
+      "purpose": "method",
+      "title": "模型结构",
+      "claim": "8 层编码器与 8 层解码器叠加多头注意力与逐位置前馈网络",
+      "points": [
+        {"text": "每层包含多头注意力与逐位置前馈网络，模型维度 dmodel = 512", "level": 0, "sources": [{"kind": "section", "id": "2 方法", "paper_page": 1}]},
+        {"text": "注意力头数在 {1, 2, 4, 8, 16} 中选择，训练共 100,000 步", "level": 0, "sources": [{"kind": "section", "id": "2 方法", "paper_page": 1}]},
+        {"text": "位置信息由正弦位置编码提供", "level": 0, "sources": [{"kind": "section", "id": "2 方法", "paper_page": 1}]}
+      ],
+      "figures": [
+        {"ref": "F1", "paper_page": 1, "caption_verbatim": "图 1 不同注意力头数下的识别错误率对比", "display": "image", "role": "experimental_data", "annotation": ""}
+      ],
+      "notes": ["过渡：方法一句话讲完，重点看图。", "Say：看图 1——头数超过 8 之后错误率趋于饱和。", "Q&A：位置编码为何用正弦——论文方法节说明可提供任意长度的位置信息。"],
+      "sources": [{"kind": "figure", "id": "图 1", "paper_page": 1}, {"kind": "section", "id": "2 方法", "paper_page": 1}],
+      "layout": {"name": "Title and Content"}
+    },
+    {
+      "purpose": "result",
+      "title": "实验结果",
+      "claim": "字符错误率从 12.4% 降至 8.7%，相对基线降低 29.8%，训练时间缩短到 12 小时",
+      "points": [
+        {"text": "相同训练预算下字符错误率为 8.7%，相对基线降低 29.8%", "level": 0, "sources": [{"kind": "table", "id": "表 1", "paper_page": 2}]},
+        {"text": "训练时间从 72 小时缩短到 12 小时", "level": 0, "sources": [{"kind": "section", "id": "摘要", "paper_page": 1}]},
+        {"text": "表 1 给出基线与本方法的配置对比", "level": 1, "sources": [{"kind": "table", "id": "表 1", "paper_page": 2}]}
+      ],
+      "figures": [
+        {"ref": "T1", "paper_page": 2, "caption_verbatim": "表 1 模型结构与训练参数对比", "display": "image", "role": "experimental_data", "annotation": ""}
+      ],
+      "notes": ["过渡：数字是硬证据。", "Say：读表 1 的三个维度——dmodel、头数、训练步数，最后一列是错误率。", "Q&A：29.8% 是相对降幅，由 12.4% 与 8.7% 计算得到。"],
+      "sources": [{"kind": "table", "id": "表 1", "paper_page": 2}],
+      "layout": {"name": "Title and Content"}
+    },
+    {
+      "purpose": "takeaway",
+      "title": "结论与局限",
+      "claim": "完全去除循环结构后错误率更低、训练更短；后续推广到多模态任务",
+      "points": [
+        {"text": "完全去除循环结构后模型仍可取得更低的错误率与更短的训练时间", "level": 0, "sources": [{"kind": "section", "id": "4 结论", "paper_page": 2}]},
+        {"text": "后续工作将把该结构推广到图像与文本等多模态任务", "level": 0, "sources": [{"kind": "section", "id": "4 结论", "paper_page": 2}]},
+        {"text": "论文未报告不同随机种子下的方差", "level": 1, "sources": [{"kind": "section", "id": "4 结论", "paper_page": 2}]}
+      ],
+      "figures": [],
+      "notes": ["过渡：收尾。", "Say：明确说出论文没报告的东西——种子方差未知，这是如实表述。", "Unknown：论文未报告不同随机种子下的方差。"],
+      "sources": [{"kind": "section", "id": "4 结论", "paper_page": 2}],
+      "layout": {"name": "Title and Content"}
+    }
+  ]
+}

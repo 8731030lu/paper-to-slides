@@ -113,6 +113,26 @@ def main():
     result["uncertainty"] = read_json("uncertainty.json") or []
     result["render_record"] = read_json("verify/render_record.json") or read_json("render_record.json")
     result["verification"] = read_json("verify/verify_report.json") or read_json("verify_report.json")
+    result["provenance"] = read_json("verify/provenance.json")
+
+    # fail-closed: required artifacts must exist before claiming completeness
+    required = {
+        "evidence_map.json": (work / "evidence_map.json"),
+        "verify_report.json": (work / "verify" / "verify_report.json"),
+        "provenance.json": (work / "verify" / "provenance.json"),
+        "deck.pptx": (work / "deck.pptx"),
+        "plan.json": (work / "plan.json"),
+    }
+    missing = [name for name, p in required.items() if not p.exists()]
+    if missing:
+        if result["status"] == "complete":
+            result["status"] = "partial"
+        result["status_notes"] = (
+            (result["status_notes"] + " | " if result["status_notes"] else "")
+            + "missing required artifacts: " + ", ".join(missing))
+        result["uncertainty"] = (result["uncertainty"] or []) + [
+            f"fail-closed: {name} absent from /app/work" for name in missing]
+
     cl = work / "CHANGE_LOG.md"
     result["change_log"] = cl.read_text(encoding="utf-8").strip().splitlines() if cl.exists() else []
     outdir = args.output_dir or str(work)

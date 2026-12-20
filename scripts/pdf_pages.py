@@ -15,9 +15,10 @@ Outputs under <outdir>:
   figures.json             crop records with confidence + ink fraction
 
 Fallbacks (recorded honestly in meta.json warnings):
-  - no poppler pdftotext/pdftoppm  -> pypdf text if installable, no bbox/crops
+  - no poppler pdftotext/pdftoppm  -> pages rendered via pdftoppm alone if present; text only via OCR
   - no PIL                         -> no crops, figures.json entries with display=omit
-  - encrypted / no text layer      -> warnings; caller should invoke OCR path
+  - encrypted / no text layer      -> automatic OCR via tesseract (eng/chi_sim): text layer +
+                                      word boxes rebuilt from TSV so captions and crops still work
 """
 import argparse
 import json
@@ -39,6 +40,10 @@ CAPTION_RE = re.compile(
 )
 CAPTION_START_RE = re.compile(
     r"^\s*(?:Fig(?:ure)?\.?\s*\d|Table\s*\d|Tab\.?\s*\d|图\s*\d|表\s*\d)", re.IGNORECASE
+)
+CAPTION_RE_COMPACT = re.compile(
+    r"^(?P<kind>Fig(?:ure)?\.?|Table|Tab\.?|图|表)(?P<num>\d+[A-Za-z]?(?:\.[A-Za-z])?)[:：.\-–—]?(?P<text>.*)$",
+    re.IGNORECASE,
 )
 NUM_ONLY_RE = re.compile(r"^[\d\s.,+\-−±%()]*$")
 
@@ -137,7 +142,11 @@ def group_rows(words, tol=3.0):
 
 
 def find_caption_row(c, rows):
-    """Locate the row that begins the caption (prefix match on kind+number)."""
+    """Locate the row that begins the caption (prefix match on kind+number).
+
+    Tolerant of OCR tokenization noise: falls back to whitespace-stripped
+    comparison so per-character spacing or intra-word splits still match.
+    Body-text references ("表 1 给出…", "Table 1 shows…") are skipped."""
     num = str(c.get("number", ""))
     if not num:
         return None
@@ -147,18 +156,47 @@ def find_caption_row(c, rows):
     else:
         prefixes = [f"table {num}", f"tab. {num}", f"tab {num}", f"table{num}",
                     f"表 {num}", f"表{num}"]
-    for r in rows:
+    compact_prefixes = [re.sub(r"\s+", "", p) for p in prefixes]
+
+    def match_row(r):
         rt = re.sub(r"\s+", " ", r["text"]).strip().lower()
         for p in prefixes:
             if rt.startswith(p + ":") or rt.startswith(p + ".") or rt.startswith(p + " ") or rt == p:
-                return r
-    cap = re.sub(r"\s+", " ", c.get("caption", "")).strip().lower()[:28]
-    if cap:
-        for r in rows:
-            rt = re.sub(r"\s+", " ", r["text"]).strip().lower()
-            if cap in rt:
-                return r
-    return None
+                return True
+        rtc = re.sub(r"\s+", "", r["text"]).strip().lower()
+        for p in compact_prefixes:
+            if rtc.startswith(p + ":") or rtc.startswith(p + "."):
+                return True
+            if rtc.startswith(p) and (len(rtc) == len(p) or not rtc[len(p)].isdigit()):
+                return True
+        return False
+
+    def remainder_after(r):
+        rt = re.sub(r"\s+", " ", r["text"]).strip()
+        for p in prefixes:
+            low = rt.lower()
+            for pfx in (p, re.sub(r"\s+", "", p)):
+                if low.startswith(pfx):
+                    return rt[len(pfx):].lstrip(":：. -")
+        return rt
+
+    candidates = []
+    for idx, r in enumerate(rows):
+        if not match_row(r):
+            continue
+        rem = remainder_after(r)
+        is_body = bool(rem) and bool(BODY_REF_RE.match(rem)) or (len(re.sub(r"\s+", " ", r["text"])) > 160)
+        candidates.append([1 if is_body else 0, len(rem), -idx, r])
+    if not candidates:
+        cap = re.sub(r"\s+", " ", c.get("caption", "")).strip().lower()[:28]
+        if cap:
+            for r in rows:
+                rt = re.sub(r"\s+", " ", r["text"]).strip().lower()
+                if cap in rt:
+                    return r
+        return None
+    candidates.sort(key=lambda t: (t[0], t[1], t[2]))
+    return candidates[0][3]
 
 
 def walk_up(cap_row, rows, bx0, bx1):
@@ -297,17 +335,128 @@ def try_crop(page_img, bbox_pt, dpi):
         return None, 0.0, None
 
 
+def side_rule_score(page_img, band, y0_pt, y1_pt, dpi, min_run_pt=110.0):
+    """Count horizontal ruled lines (long dark runs) in a band - tables have them,
+    body paragraphs do not. Returns the count."""
+    scale = dpi / 72.0
+    x0 = max(0, int(band[0] * scale))
+    x1 = min(page_img.width, int(band[1] * scale))
+    min_run_px = min_run_pt * scale
+    px = page_img.convert("L").load()
+    n = 0
+    for y in range(max(0, int(y0_pt * scale)), min(page_img.height, int(y1_pt * scale)), 2):
+        run = 0
+        for x in range(x0, x1, 2):
+            if px[x, y] < 200:
+                run += 2
+                if run >= min_run_px:
+                    n += 1
+                    break
+            else:
+                run = 0
+    return n
+
+
+def tighten_to_table(crop, dpi, min_height_frac=0.22, pad_pt=6):
+    """Tables often get cropped together with adjacent body text. Detect the table
+    block by horizontal ruled lines (long ink runs spanning most of the width) and
+    re-crop to it. Borderless tables are left untrimmed. Returns (crop, tightened)."""
+    gray = crop.convert("L")
+    px = gray.load()
+    w, h = crop.size
+    rows = [False] * h
+    ink = 0
+    for yy in range(0, h, 2):
+        for xx in range(0, w, 2):
+            if px[xx, yy] < 200:
+                ink += 1
+                rows[yy] = True
+    if ink < 40 or h < 30:
+        return crop, False
+    scale = dpi / 72.0
+    gap_px = max(6, int(12 * scale))
+    blocks = []
+    cur = None
+    for yy in range(h):
+        if rows[yy]:
+            if cur is None:
+                cur = [yy, yy]
+            else:
+                cur[1] = yy
+        elif cur is not None:
+            if yy - cur[1] > gap_px:
+                blocks.append((cur[0], cur[1]))
+                cur = None
+    if cur is not None:
+        blocks.append((cur[0], cur[1]))
+    blocks = [b for b in blocks if b[1] - b[0] >= 10]
+    if len(blocks) < 2:
+        return crop, False
+
+    def ruled_rows(b):
+        n = 0
+        for yy in range(b[0], b[1], 2):
+            run = 0
+            for xx in range(0, w, 2):
+                if px[xx, yy] < 200:
+                    run += 2
+                else:
+                    if run >= 0.6 * w:
+                        n += 1
+                        break
+                    run = 0
+            if run >= 0.6 * w:
+                n += 1
+        return n
+
+    scored = [(ruled_rows(b), b[1] - b[0], b) for b in blocks]
+    scored.sort(key=lambda t: (t[0], t[1]), reverse=True)
+    best_n, best_h, best = scored[0]
+    if best_n < 2 or best_h < min_height_frac * h:
+        return crop, False
+    # merge a thin block directly above (a header row split by a hairline gap)
+    for b in blocks:
+        if 0 < best[0] - b[1] <= int(1.5 * gap_px) and ruled_rows(b) <= 1:
+            best = (b[0], best[1])
+            break
+    xs = [xx for xx in range(0, w, 2) if any(px[xx, y] < 200 for y in range(0, h, 3))]
+    if not xs:
+        return crop, False
+    pad = int(pad_pt * scale)
+    box = (max(0, min(xs) - pad), max(0, best[0] - pad),
+           min(w, max(xs) + pad), min(h, best[1] + pad))
+    return crop.crop(box), True
+
+
+BODY_REF_RE = re.compile(
+    r"^(?:给出|显示|表明|总结|汇总|列出|呈现|说明|比较|对比|报告|展示)|"
+    r"^(?:shows?|summarizes?|compares?|presents?|reports?|lists?)\b",
+    re.IGNORECASE,
+)
+
+
 def detect_captions(pages):
     captions = []
     for pi, text in enumerate(pages, 1):
         lines = text.splitlines()
         i = 0
         while i < len(lines):
-            m = CAPTION_RE.match(lines[i])
+            raw_line = lines[i]
+            m = CAPTION_RE.match(raw_line)
+            body = None
+            if not m:
+                # OCR tokenization can split chars; retry on whitespace-stripped prefix
+                mc = CAPTION_RE_COMPACT.match(re.sub(r"\s+", "", raw_line))
+                if mc:
+                    num = mc.group("num")
+                    idx = re.search(r"(?<!\d)" + re.escape(num), raw_line)
+                    if idx:
+                        body = raw_line[idx.end():].strip()
+                        m = mc
             if m and (m.group("num")):
-                body = m.group("text").strip()
-                if body and body[0].islower():
-                    # body-text reference ("Table 2 summarizes..."), not a caption
+                body = body if body is not None else m.group("text").strip()
+                if body and (body[0].islower() or BODY_REF_RE.match(body)):
+                    # body-text reference ("Table 2 summarizes...", "表 1 给出..."), not a caption
                     i += 1
                     continue
                 j = i + 1
@@ -331,14 +480,104 @@ def detect_captions(pages):
                 i = j
                 continue
             i += 1
-    return captions
+    # dedupe same (page, kind, number): keep the shortest caption (real captions are
+    # shorter than body paragraphs citing the table), last occurrence wins ties
+    dedup = {}
+    for c in captions:
+        key = (c["page"], c["kind"], c["number"])
+        prev = dedup.get(key)
+        if prev is None or len(c["caption"]) <= len(prev["caption"]):
+            dedup[key] = c
+    return [dedup[k] for k in sorted(dedup)]
+
+
+def ocr_pages(outdir, pdf, n, dpi, warnings, ocr_cmd=None):
+    """OCR fallback for scanned/no-text-layer PDFs.
+
+    Renders pages if needed, runs tesseract (eng/chi_sim when available) to fill
+    the text layer, and rebuilds word boxes from tesseract TSV output so caption
+    anchoring and figure cropping keep working. Returns (pages, bbox) or (None, None).
+    """
+    tess = ocr_cmd or shutil.which("tesseract")
+    if not tess:
+        warnings.append("no text layer and no OCR command available; OCR path skipped")
+        return None, None
+    try:
+        lp = run([tess, "--list-langs"], timeout=30)
+        avail = set((lp.stdout or "").split())
+    except Exception:
+        avail = set()
+    want = [l for l in ("chi_sim", "eng") if l in avail]
+    lang = "+".join(want) if want else None
+    if lang is None:
+        warnings.append("tesseract present but no eng/chi_sim language data")
+        return None, None
+    (outdir / "pages").mkdir(parents=True, exist_ok=True)
+    pages = []
+    bbox = {}
+    sc = 72.0 / dpi
+    for i in range(1, n + 1):
+        png = outdir / "pages" / f"page{i:03d}.png"
+        if not png.exists():
+            continue
+        p = run([tess, str(png), "-", "-l", lang, "--psm", "6"], timeout=300)
+        text = p.stdout or ""
+        pages.append(text)
+        (outdir / "pages" / f"page{i:03d}.txt").write_text(text, encoding="utf-8")
+        try:
+            from PIL import Image as _Img
+            W, H = _Img.open(str(png)).size
+        except Exception:
+            W = H = None
+        tsv = run([tess, str(png), "-", "-l", lang, "--psm", "6", "tsv"], timeout=300)
+        words = []
+        for line in (tsv.stdout or "").splitlines()[1:]:
+            cols = line.split("\t")
+            if len(cols) < 12 or cols[0] != "5" or not cols[11].strip():
+                continue
+            try:
+                left, top, w, h = (float(cols[6]), float(cols[7]),
+                                   float(cols[8]), float(cols[9]))
+            except ValueError:
+                continue
+            words.append({"x0": left * sc, "y0": top * sc, "x1": (left + w) * sc,
+                          "y1": (top + h) * sc, "t": cols[11].strip()})
+        bbox[i] = {"words": words,
+                   "width": (W or 0) * sc, "height": (H or 0) * sc}
+    (outdir / "paper.txt").write_text("\f".join(pages), encoding="utf-8")
+    warnings.append(f"OCR via tesseract ({lang}): text layer and word boxes rebuilt from page renders")
+    return pages, bbox
+
+
+def render_pages(outdir, pdf, dpi):
+    """Render all pages to PNG (works without pdftotext); returns page count."""
+    if not shutil.which("pdftoppm"):
+        return 0
+    pages_dir = outdir / "pages"
+    pages_dir.mkdir(parents=True, exist_ok=True)
+    run(["pdftoppm", "-r", str(dpi), "-png", str(pdf), str(pages_dir / "page")], timeout=900)
+    n = 0
+    for p in sorted(pages_dir.glob("page-*.png")):
+        m = re.match(r"page-(\d+)\.png", p.name)
+        if not m:
+            continue
+        n = max(n, int(m.group(1)))
+        try:
+            p.rename(pages_dir / f"page{int(m.group(1)):03d}.png")
+        except OSError:
+            pass
+    return n
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("pdf")
     ap.add_argument("-o", "--outdir", required=True)
-    ap.add_argument("--dpi", type=int, default=144)
+    ap.add_argument("--dpi", type=int, default=200,
+                    help="page render resolution (higher helps OCR and ink segmentation)")
+    ap.add_argument("--ocr-cmd", default=None,
+                    help="OCR command (default: tesseract on PATH); use when the runtime "
+                         "provides the OCR tool under a different name/interface")
     args = ap.parse_args()
     pdf = Path(args.pdf)
     outdir = Path(args.outdir)
@@ -348,15 +587,26 @@ def main():
     pages, n = pdf_pages(outdir, pdf, args.dpi)
     if pages is None:
         pages = []
-        n = 0
+        n = render_pages(outdir, pdf, args.dpi)
         warnings.append("pdftotext unavailable: no text layer extracted")
 
-    bbox = read_bbox(outdir, pdf, n) if n else None
-    if bbox is None:
-        warnings.append("word boxes unavailable (pdftotext -bbox failed)")
-    elif isinstance(bbox, dict) and "error" in bbox:
-        warnings.append(f"bbox parse error: {bbox['error']}")
-        bbox = None
+    ocr_used = False
+    bbox = None
+    if not pages or not any(p.strip() for p in pages):
+        if n == 0:
+            n = render_pages(outdir, pdf, args.dpi)
+        warnings.append("no text layer extracted (scanned or encrypted); attempting OCR fallback")
+        ocr_p, ocr_box = ocr_pages(outdir, pdf, n, args.dpi, warnings, args.ocr_cmd)
+        if ocr_p is not None:
+            pages, bbox, ocr_used = ocr_p, ocr_box, True
+
+    if not ocr_used:
+        bbox = read_bbox(outdir, pdf, n) if n else None
+        if bbox is None:
+            warnings.append("word boxes unavailable (pdftotext -bbox failed)")
+        elif isinstance(bbox, dict) and "error" in bbox:
+            warnings.append(f"bbox parse error: {bbox['error']}")
+            bbox = None
 
     captions = detect_captions(pages)
     figures_dir = outdir / "figures"
@@ -452,18 +702,36 @@ def main():
                     if crop is not None:
                         rec["reason"] = "content below caption"
             else:
-                rbot = max(walk_down(cap_row, rows, bx0, bx1, pg["height"], margin),
-                           nearest_below())
-                prim = (bx0, cap_top - 2, bx1, rbot)
-                crop, frac, box_pt = crop_figure(img, prim, args.dpi)
-                how = "below"
-                if crop is None or frac < 0.008:
+                # tables: prefer the side that actually carries ruled lines
+                rules_above = side_rule_score(img, (bx0, bx1), margin, cap_top - 2, args.dpi)
+                rules_below = side_rule_score(img, (bx0, bx1), cap_bot + 2,
+                                              pg["height"] - margin, args.dpi)
+                if rules_above >= 2 and rules_above >= rules_below:
                     rtop = min(walk_up(cap_row, rows, bx0, bx1), nearest_above())
-                    prim = (bx0, rtop, bx1, cap_bot + 3)
+                    prim = (bx0, rtop, bx1, cap_top - 2)
                     crop, frac, box_pt = crop_figure(img, prim, args.dpi)
                     how = "above"
                     if crop is not None:
-                        rec["reason"] = "content above caption"
+                        rec["reason"] = "table content above caption (ruled side)"
+                else:
+                    rbot = max(walk_down(cap_row, rows, bx0, bx1, pg["height"], margin),
+                               nearest_below())
+                    prim = (bx0, cap_top - 2, bx1, rbot)
+                    crop, frac, box_pt = crop_figure(img, prim, args.dpi)
+                    how = "below"
+                if crop is None or frac < 0.008:
+                    other = "above" if how == "below" else "below"
+                    if other == "above":
+                        rtop = min(walk_up(cap_row, rows, bx0, bx1), nearest_above())
+                        prim = (bx0, rtop, bx1, cap_bot + 3)
+                    else:
+                        rbot = max(walk_down(cap_row, rows, bx0, bx1, pg["height"], margin),
+                                   nearest_below())
+                        prim = (bx0, cap_bot + 2, bx1, rbot)
+                    crop, frac, box_pt = crop_figure(img, prim, args.dpi)
+                    how = other
+                    if crop is not None:
+                        rec["reason"] = f"table content {other} caption"
             if crop is None:
                 # last resort: full band on the preferred side of the caption
                 fb = ((margin, margin, pg["width"] - margin, cap_row["y0"] - 2) if not is_table
@@ -475,6 +743,10 @@ def main():
                 rec.update(display="omit", reason="no ink found")
                 fig_records.append(rec)
                 continue
+            if is_table:
+                crop, tight = tighten_to_table(crop, args.dpi)
+                if tight:
+                    rec["reason"] = (rec.get("reason") or "") + " tightened to dominant table block"
             if how == "fallback":
                 rec["confidence"] = "medium" if frac >= 0.015 else "low"
             else:
@@ -498,14 +770,16 @@ def main():
     (outdir / "captions.json").write_text(json.dumps(captions, ensure_ascii=False, indent=1), encoding="utf-8")
     (outdir / "figures.json").write_text(json.dumps(fig_records, ensure_ascii=False, indent=1), encoding="utf-8")
 
-    if n == 0 and pages is None:
-        warnings.append("no text extracted; paper may be scanned or encrypted")
+    if not pages:
+        warnings.append("no text extracted; paper may be scanned or encrypted (OCR unavailable)")
     meta = {
         "pdf": str(pdf),
         "page_count": n,
+        "ocr_used": ocr_used,
         "tools": {
             "pdftotext": tool_version("pdftotext"),
             "pdftoppm": tool_version("pdftoppm"),
+            "tesseract": tool_version(args.ocr_cmd or "tesseract"),
             "python": sys.version.split()[0],
             "pillow": getattr(Image, "__version__", "missing") if HAS_PIL else "missing",
         },

@@ -7,8 +7,10 @@ status/uncertainty/change_log，部分成果（plan.json、evidence_map.json、s
 | 异常 | 处置 | 交付状态 |
 |-|-|-|
 | PDF 加密/打不开 | pdftotext 会报错；先尝试密码为空，失败则停止文本提取，报告加密 | partial |
-| PDF 无文本层（扫描件） | 用 OCR 工具逐页识别（运行时提供 ocr-tool）；无 OCR 则按页渲染成图、只做图页 | partial |
-| pdftotext/pdftoppm 缺失 | 脚本自动尝试 `pip install pypdf`；bbox/裁剪不可用时 figures.json 标记 display=omit | partial |
+| PDF 无文本层（扫描件） | pdf_pages.py 自动用 tesseract（eng/chi_sim）重建文本层与词框；识别质量写进 meta.json/uncertainty，数字以页面原图为准 | complete（含告警） |
+| tesseract 缺失或无语言包 | 按页渲染成图、只做图页；figures.json 标注 reason | partial |
+| pdftotext 缺失 | 用 pdftoppm 渲染页面 + tesseract OCR 重建文本；两者都缺则只有页面图，无文本层 | partial |
+| pdftoppm 缺失 | 无页面渲染与裁剪图；图/表位置未知时 figures.json 标记 display=omit | partial |
 | 图裁剪失败/置信度低 | figures.json 已记录 confidence 与 reason；页面显示占位框“Fig N — see paper p.X”，不编造图 | complete（含告警） |
 | 模板文件缺失/损坏 | `pptx_build.py --template` 缺省时用内置默认版式生成；CHANGE_LOG 记录 | complete（含告警） |
 | 模板版式不足（无 body/ph） | 自动画文本框，保持主题字体；记录到 CHANGE_LOG | complete（含告警） |

@@ -158,24 +158,62 @@ def _make_img():
     return _IMG
 
 
+def _tokenize_for_wrap(text):
+    """Split into wrap units: single CJK/fullwidth chars, latin word runs (letters,
+    digits and adjacent punctuation), kept in order. Spaces act as latin-run breaks."""
+    units = []
+    buf = []
+    for ch in text:
+        if has_cjk(ch) or ch == "\u3000":
+            if buf:
+                units.append("".join(buf))
+                buf = []
+            units.append(ch)
+        elif ch == " ":
+            if buf:
+                units.append("".join(buf))
+                buf = []
+        else:
+            buf.append(ch)
+    if buf:
+        units.append("".join(buf))
+    return units
+
+
+def _join_units(units):
+    out = []
+    prev_latin = False
+    for u in units:
+        latin = not (has_cjk(u) or u == "\u3000")
+        if out and prev_latin and latin:
+            out.append(" ")
+        out.append(u)
+        prev_latin = latin
+    return "".join(out)
+
+
 def wrap_text(text, font_name, pt, width_in, indent_first_in=0.0, indent_in=0.0):
-    """Greedy wrap. Returns (lines, needed_height_in) with 1.22 line factor."""
-    words = text.split()
+    """Greedy wrap. Returns (lines, needed_height_in) with 1.22 line factor.
+    CJK text breaks per character; latin runs wrap per word; no space is inserted
+    between a CJK char and a latin run (CJK typographic joining)."""
+    units = _tokenize_for_wrap(text)
     lines = []
     cur = []
     cur_w = indent_first_in
-    for w in words:
-        w_w = measure_line_in(w, font_name, pt)
-        sep = measure_line_in(" ", font_name, pt) if cur else 0.0
+    for u in units:
+        w_w = measure_line_in(u, font_name, pt)
+        prev_latin = bool(cur) and not (has_cjk(cur[-1]) or cur[-1] == "\u3000")
+        cur_latin = not (has_cjk(u) or u == "\u3000")
+        sep = measure_line_in(" ", font_name, pt) if (cur and prev_latin and cur_latin) else 0.0
         if cur and cur_w + sep + w_w > width_in:
-            lines.append(" ".join(cur))
-            cur = [w]
+            lines.append(_join_units(cur))
+            cur = [u]
             cur_w = indent_in + w_w
         else:
-            cur.append(w)
+            cur.append(u)
             cur_w += sep + w_w
     if cur:
-        lines.append(" ".join(cur))
+        lines.append(_join_units(cur))
     h = len(lines) * pt * 1.22 / 72.0
     return lines, h
 

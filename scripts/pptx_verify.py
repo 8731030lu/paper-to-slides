@@ -29,7 +29,9 @@ except ImportError:
     sys.exit(3)
 
 EMU_IN = 914400.0
-NUM_RE = re.compile(r"\d[\d,]*\.?\d*\s*(?:%|±|×|–|-|ms|s|mm|nm|μm|µ|Hz|kHz|MHz|GHz|K|°C|eV|keV|MeV|GeV|M|G|T|dB|m/s|mol|mg|μg|µg)?\b")
+NUM_RE = re.compile(r"\d[\d,]*\.?\d*\s*(?:%|±|×|ms|s|mm|nm|μm|µ|Hz|kHz|MHz|GHz|K|°C|eV|keV|MeV|GeV|M|G|T|dB|m/s|mol|mg|μg|µg)?\b")
+# modifier letters / rare math symbols that platform fonts often lack (tofu risk)
+RISKY_GLYPHS = set("ᵀᵇᵈᵉᵍᵏᵖᵗᵛᵃᵒⁱʲᵘᶜᶠ⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃√∝⟨⟩‖∼≡⊕⊗∅∈∉∪∩∫∑∏")
 
 
 def norm(s):
@@ -155,7 +157,7 @@ def main():
         report["warnings"].append(
             f"built {n_slides} slides vs {len(plan.get('pages') or [])} planned pages (edited deck?)")
 
-    # 2. paper text for verbatim checks
+    # 2. paper text for verbatim checks + per-page line index for provenance
     paper_text = ""
     paper_meta = {}
     for cand in (work / "paper.txt", work / "paper" / "paper.txt"):
@@ -166,6 +168,27 @@ def main():
         if cand.exists():
             paper_meta = json.loads(cand.read_text(encoding="utf-8"))
             break
+    page_lines = {}
+    for cand in (work / "pages", work / "paper" / "pages"):
+        if cand.is_dir():
+            for pf in sorted(cand.glob("page*.txt")):
+                m = re.match(r"page(\d+)\.txt", pf.name)
+                if m:
+                    page_lines[int(m.group(1))] = pf.read_text(encoding="utf-8").splitlines()
+            break
+
+    def locate(needle):
+        """Return (found, page, line) locating *needle* in the paper text."""
+        n = norm(needle)
+        if not n or not paper_text:
+            return (None, None, None)
+        if n not in paper_text:
+            return (False, None, None)
+        for pg in sorted(page_lines):
+            for li, line in enumerate(page_lines[pg], 1):
+                if n in norm(line):
+                    return (True, pg, li)
+        return (True, None, None)
 
     # 3. per-page checks
     figures_index = {}
@@ -178,6 +201,7 @@ def main():
             break
 
     page_issues = []
+    provenance = []
     for i, page in enumerate(plan.get("pages") or [], 1):
         issues = []
         for f in page.get("figures") or []:
@@ -196,17 +220,47 @@ def main():
             cap = norm(f.get("caption_verbatim") or "")
             if cap and paper_text and cap[:60] not in paper_text:
                 issues.append(f"caption for {ref} not found in paper text: {cap[:60]}")
+            elif cap:
+                found_cap, pg, li = locate(cap[:60])
+                provenance.append({"slide": i, "type": "caption", "ref": ref,
+                                   "text": cap[:60], "source": f"P{pg}:L{li}" if pg else "paper"})
+            # figure ref <-> extraction record consistency (catches 张冠李戴)
+            if rec:
+                if (rec.get("kind") == "table") != bool((ref or "").upper().startswith("T")):
+                    issues.append(f"{ref} points to a {rec.get('kind')} extraction record")
+                cap_rec = norm(rec.get("caption_verbatim") or "")
+                if cap and cap_rec:
+                    cap_stripped = re.sub(
+                        r"^\s*(?:Fig(?:ure)?\.?|Table|Tab\.?|图|表)\s*\d+[A-Za-z]?(?:\.[A-Za-z])?\s*[:：.\-–—]?\s*",
+                        "", cap, flags=re.IGNORECASE)
+                    if cap_stripped[:40] not in cap_rec and cap_rec[:40] not in cap_stripped:
+                        issues.append(f"caption for {ref} differs from extraction record: {cap_rec[:40]}")
         for pt in page.get("points") or []:
             for num in NUM_RE.findall(pt.get("text", "")):
-                if paper_text and norm(num) not in paper_text:
+                found, pg, li = locate(num)
+                if paper_text and not found:
                     issues.append(f"number '{num}' not found in paper text: {pt['text'][:60]}")
-        if page.get("purpose") != "title" and not (page.get("notes") or []):
+                elif found:
+                    provenance.append({"slide": i, "type": "number", "text": num,
+                                       "text_context": pt["text"][:60],
+                                       "source": f"P{pg}:L{li}" if pg else "paper"})
+        notes = page.get("notes") or []
+        if page.get("purpose") != "title" and not notes:
             issues.append("missing speaker notes")
-        if page_issues:
+        elif page.get("purpose") != "title":
+            n_chars = sum(len(n) for n in notes)
+            n_words = sum(len(n.split()) for n in notes)
+            if n_words < 30 and n_chars < 60:
+                issues.append(f"speaker notes too short ({n_words} words / {n_chars} chars; aim 30-60 s of talk)")
+        if issues:
             page_issues.append({"page": i, "title": page.get("title", "")[:50], "issues": issues})
     report["checks"]["page_issues"] = page_issues
+    report["checks"]["provenance"] = provenance
     report["warnings"].extend(
         f"p{p['page']} {issue}" for p in page_issues for issue in p["issues"][:8])
+    (out / "provenance.json").write_text(
+        json.dumps({"case_id": plan.get("case_id"), "items": provenance}, ensure_ascii=False, indent=1),
+        encoding="utf-8")
 
     # 4. overflow audit on built deck
     overflow = []
@@ -231,6 +285,48 @@ def main():
     if overflow:
         report["warnings"].append(f"{len(overflow)} text frame(s) still overflow; see checks.overflow")
 
+    # 4b. CJK render-font availability (platform renders via soffice)
+    cjk_families = None
+    fc = shutil.which("fc-list")
+    if fc:
+        try:
+            p = subprocess.run([fc, ":lang=zh", "family"], capture_output=True, text=True,
+                               timeout=60, encoding="utf-8", errors="replace")
+            cjk_families = sorted({x.strip() for x in p.stdout.splitlines() if x.strip()})[:40]
+        except Exception:
+            cjk_families = None
+    has_cjk_slides = any(
+        tm.has_cjk(r.text)
+        for slide in prs.slides for shape in slide.shapes if shape.has_text_frame
+        for p in shape.text_frame.paragraphs for r in p.runs)
+    report["checks"]["cjk_font_families"] = cjk_families if cjk_families is not None else "fc-list unavailable"
+    if has_cjk_slides and cjk_families is not None and not cjk_families:
+        report["warnings"].append("CJK text on slides but no zh font found via fc-list (tofu risk at render)")
+
+    # 4c. risky glyph scan (modifier letters / rare math symbols -> tofu risk at render)
+    risky = {}
+    for si, slide in enumerate(prs.slides, 1):
+        for shape in slide.shapes:
+            if shape.has_text_frame:
+                for p in shape.text_frame.paragraphs:
+                    for r in p.runs:
+                        hit = sorted(RISKY_GLYPHS.intersection(set(r.text)))
+                        if hit:
+                            risky.setdefault(si, set()).update(hit)
+    for pi, page in enumerate(plan.get("pages") or [], 1):
+        for pt in page.get("points") or []:
+            hit = sorted(RISKY_GLYPHS.intersection(set(pt.get("text", ""))))
+            if hit:
+                risky.setdefault(pi, set()).update(hit)
+        hit = sorted(RISKY_GLYPHS.intersection(set(page.get("claim", ""))))
+        if hit:
+            risky.setdefault(pi, set()).update(hit)
+    if risky:
+        report["checks"]["risky_glyphs"] = {str(k): sorted(v) for k, v in risky.items()}
+        report["warnings"].append(
+            "risky glyphs on slides (may render as tofu on platform fonts): "
+            + "; ".join(f"p{k}:{''.join(sorted(v))}" for k, v in sorted(risky.items())))
+
     # 5. render
     rr = render(Path(args.deck), out)
     if rr["pdf"]:
@@ -247,7 +343,9 @@ def main():
     (out / "render_record.json").write_text(
         json.dumps({"tool": rr["method"], "pdf": rr["pdf"], "pngs": rr["pngs"],
                     "error": rr["error"], "fonts_used": sorted(fonts_used),
-                    "fonts_available": font_avail}, ensure_ascii=False, indent=1),
+                    "fonts_available": font_avail,
+                    "cjk_font_families": cjk_families,
+                    "has_cjk_slides": has_cjk_slides}, ensure_ascii=False, indent=1),
         encoding="utf-8")
     if rr["method"] == "none":
         report["warnings"].append(f"no renderer available: {rr['error']}")

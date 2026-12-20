@@ -32,6 +32,9 @@ last. takeaway + thanks
 - 每页 points ≤ 4 条；总字数 EN ≤ 120 词 / ZH ≤ 260 字。
 - 长句拆为短语；动词开头；同一页只谈一个主张。
 - 公式只放结论性的一条，标注论文编号（Eq. (3), paper p.5）。
+- **公式用 ASCII 安全形式**：上标写 ^T/^2（不写 ᵀ/²），根号写 sqrt(...)，集合/求和写
+  Set/Sum 或单词，避免修饰字母与稀有数学符号在平台字体下变豆腐块；pptx_verify.py
+  会扫描并告警（risky_glyphs）。
 
 ## 页数预算
 - 若 case 给时长：约 1 页/分钟，扣除 title/outline/thanks 后为内容页上限。

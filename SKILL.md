@@ -25,8 +25,10 @@ description: 把科研论文转成可讲解、证据可回溯、可编辑的学�
   找不到再在 /input/ 下找。
 - 全程红线：**不补造论文没有的数字/图/结论；数字与单位逐字搬运；示意图标注
   [schematic] 不得当数据展示；他人结果不写成本文结果。**
-- 模型预算：总请求 ≤ 15 次（约 64 上限的 1/4），单次输出 ≤ 16K tokens。
-  脚本做确定性工作，模型只做理解与改写。
+- 模型预算：总请求 ≤ 20 次（约 64 上限的 1/3），单次输出 ≤ 16K tokens。
+  脚本做确定性工作，模型只做理解、改写与渲染图的视觉复核。
+- 增量落盘：每完成一个阶段就把已定型产物复制到 /app/output（保住成果，
+  防 900 秒超时丢全部产出），最后一步再统一组装 result.json。
 
 ## 流程（按序执行，每步产物都落盘，任何一步失败按 resources/failure-handling.md 降级交付）
 
@@ -42,8 +44,9 @@ python "$SKILL_DIR/scripts/pdf_pages.py" "<paper.pdf>" -o work/paper
 ```
 产出：paper.txt、pages/pageNNN.txt、pages/pageNNN.png、captions.json（检测到的
 图/表题注）、figures.json（每图裁剪记录：confidence、ink_fraction、
-caption_verbatim、file）、meta.json（工具版本与告警）。
-若 meta.json 报告无文本层/加密：走 failure-handling.md 的 OCR/降级路径。
+caption_verbatim、file）、meta.json（工具版本与告警；`ocr_used` 标记 OCR 兜底）。
+无文本层（扫描件/加密）时脚本自动用 tesseract（eng/chi_sim）重建文本层与词框，
+题注锚定与裁剪照常工作；OCR 失败才按 resources/failure-handling.md 降级。
 
 ### 2. 主线提取（2–4 次请求）
 按 resources/spine-method.md 分块读页（每块 ≤ 5 页），用
@@ -61,33 +64,50 @@ python "$SKILL_DIR/scripts/pptx_inspect.py" "<template.pptx>" -o work/template.j
 逐字段符合 `$SKILL_DIR/resources/plan-schema.json`。页数 ≤ slide_limit；
 layout 映射依据 template.json；figures 只引用 figures.json 中真实存在的记录；
 meta.theme_fonts 从 template.json theme 抄入；meta.footer 写短标签。
-备注（notes）按 resources/notes-method.md 与页面文字分开写。
+备注（notes）按 resources/notes-method.md 与页面文字分开写：每页 30–60 秒
+口语化讲解（≥30 词或 ≥60 字符），核验脚本会检查。
 
 ### 5. 构建 deck（脚本，0 次请求）
 ```bash
 python "$SKILL_DIR/scripts/pptx_build.py" --template "<template.pptx>" \
     --plan work/plan.json --work work/ --deck work/deck.pptx
+mkdir -p /app/output
+cp work/deck.pptx /app/output/deck.pptx   # 立即落盘，保住成果
 ```
 脚本自动：选版式/复用起始页、填占位符、字号自动收缩（标题 ≥ 22pt、正文 ≥ 14pt、
 题注 ≥ 9pt）、溢出时删最低优先级 point（记录 CHANGE_LOG.md）、配图+题注、页脚、备注。
+CJK 文本逐字断行（拉丁串按词），保证中文页面的度量与换行正确。
 产出 work/build_report.json。模板缺失时用内置默认版式（记录 CHANGE_LOG）。
 
-### 6. 核验与渲染（脚本，0 次请求）
+### 6. 核验、视觉复核与渲染（脚本 + 1–3 次请求）
 ```bash
 python "$SKILL_DIR/scripts/pptx_verify.py" --deck work/deck.pptx \
     --plan work/plan.json --work work/ --out work/verify/
+cp work/verify/deck.pdf /app/output/deck.pdf 2>/dev/null || true
+cp work/verify/slide-*.png work/verify/preview_all* /app/output/previews/ 2>/dev/null || true
 ```
-检查：可打开、页数 ≤ 上限、图文件存在、题注/数字能在 paper.txt 找到、
-逐框溢出审计、字体可用性；导出 deck.pdf 与 PNG 预览（soffice → pdftoppm）。
+检查：可打开、页数 ≤ 上限、图文件存在、题注/数字能在 paper.txt 找到并记录
+命中行号（work/verify/provenance.json，P页:L行）、逐框溢出审计、字体可用性、
+CJK 字体（fc-list :lang=zh，防豆腐块）、备注存在与时长；导出 deck.pdf 与 PNG 预览。
 阻断项（exit 2）必须先修。有告警时用 PROMPT_FIX 改 plan.json（1 次请求）后重跑 5–6。
 
-### 7. 证据映射与交付（0–1 次请求）
-- 由 plan.json + figures.json 生成 `work/evidence_map.json`（符合
-  `$SKILL_DIR/resources/evidence-schema.json`）：每页 → 来源（图/表/章节/页码）、
-  题注原文、shown 状态、裁剪置信度。
+**视觉复核（必须做）**：用读图工具查看 2–4 张关键预览（标题页、图最密的页、
+数据表页、结论页），逐项核对：图裁剪无错位/缺角、无真溢出、无乱码/豆腐块、
+题注在图下。发现问题用 PROMPT_FIX 改 plan.json 并重跑 5–6，最多 2 轮；
+仍无法解决的问题如实写入 work/uncertainty.json。
+
+### 7. 证据映射与交付（脚本，0–1 次请求）
+- 由脚本确定性生成 `work/evidence_map.json`（符合
+  `$SKILL_DIR/resources/evidence-schema.json`）：plan.json + verify/provenance.json
+  + figures.json 三合一，**P页:L行 命中自动并入每页/要点/图的来源**，无需模型撰写：
+```bash
+python "$SKILL_DIR/scripts/make_evidence.py" --plan work/plan.json \
+    --provenance work/verify/provenance.json --out work/evidence_map.json
+```
 - 写 `work/status.json`（complete/partial/failed + notes）、
   `work/uncertainty.json`、`work/contract_values.json`（output_contract 各字段 → 产物路径/内容）。
-- 组装并部署：
+- 组装并部署（make_result.py 会 fail-closed：缺 evidence_map/provenance/
+  verify_report/deck 时自动把状态降为 partial 并写入 uncertainty，防止谎报 complete）：
 ```bash
 mkdir -p /app/output/previews
 python "$SKILL_DIR/scripts/make_result.py" --case /input/case.json \
@@ -97,10 +117,9 @@ cp work/verify/deck.pdf /app/output/deck.pdf 2>/dev/null || true
 cp work/verify/slide-*.png /app/output/previews/ 2>/dev/null || true
 cp work/verify/preview_all* /app/output/previews/ 2>/dev/null || true
 cp work/plan.json work/evidence_map.json work/spine.json /app/output/ 2>/dev/null || true
-cp work/verify/verify_report.json work/verify/render_record.json work/CHANGE_LOG.md /app/output/ 2>/dev/null || true
+cp work/verify/verify_report.json work/verify/render_record.json work/verify/provenance.json \
+   work/CHANGE_LOG.md /app/output/ 2>/dev/null || true
 ```
-（verify_report.json 在 work/verify/ 下；render_record.json 同步拷贝。
-deck.pdf 无渲染器时缺失：render_record 已如实记录。）
 
 ## 输出目录 /app/output 结构
 ```
@@ -112,7 +131,8 @@ plan.json            # 页级计划（金标准：页序/主张/图引用/备注
 evidence_map.json    # 页级证据映射（可回溯到论文页码与图/表编号）
 spine.json           # 论文主线
 verify_report.json   # 核验报告（页数/溢出/字体/数字逐字检查）
-render_record.json   # 渲染工具/版本/字体替换记录
+provenance.json      # 每个数字/题注在论文中的 P页:L行 命中记录
+render_record.json   # 渲染工具/版本/字体（含 CJK 字体族）记录
 CHANGE_LOG.md        # 自动收缩、删点、替代版式等一切改动
 ```
 
@@ -123,13 +143,15 @@ CHANGE_LOG.md        # 自动收缩、删点、替代版式等一切改动
 - `resources/template-method.md` 模板盘点与版式纪律
 - `resources/verification.md` 核验清单（阻断 vs 告警）
 - `resources/failure-handling.md` 异常处置表
+- `resources/benchmark.md` 本地对照基准（无 Skill 代理基线 vs 本 Skill）
 - `resources/prompts.md` 四个提示词模板
 - `resources/plan-schema.json` / `evidence-schema.json` / `result-schema.json` 数据契约
 - `scripts/pdf_pages.py` PDF 页级提取 + 图/表裁剪
 - `scripts/pptx_inspect.py` 模板盘点
 - `scripts/pptx_build.py` 按模板构建 deck
 - `scripts/pptx_verify.py` 核验 + 渲染导出
-- `scripts/make_result.py` result.json 组装
+- `scripts/make_evidence.py` 证据映射（plan + provenance + figures 脚本化生成）
+- `scripts/make_result.py` result.json 组装（fail-closed 交付检查）
 - `scripts/text_metrics.py` 字体度量（build/verify 共用）
 
 ## 依赖与安装
