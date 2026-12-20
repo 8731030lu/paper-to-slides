@@ -34,13 +34,18 @@ pdftotext/pdftoppm，soffice；缺失时按 `resources/failure-handling.md` 降�
    配图右列 + 斜体题注「Fig. N (paper p.X)」；schematic 显式标注；页脚走模板占位符。
    CJK 文本逐字断行、拉丁串按词断行，中文页面度量与换行正确。
 7. `scripts/pptx_verify.py`：可打开性、页数≤上限、图文件存在、题注/数字逐字回查论文
-   并记录**命中行号（P页:L行 → provenance.json）**、逐框溢出审计、字体可用性、
+   并记录**命中行号（P页:L行 → provenance.json）**、图引用与提取记录一致性
+   （防张冠李戴）、危险 Unicode 符号扫描（防豆腐块）、逐框溢出审计、字体可用性、
    备注存在与时长、CJK 字体（fc-list :lang=zh）；soffice 导出 PDF + pdftoppm 逐页 PNG；
    之后用 2–4 次请求**视觉复核关键页预览**（图裁剪/溢出/豆腐块），有问题修复重跑。
-8. `scripts/make_result.py`：组装 result.json——回显 case.json 的全部 output_contract
-   字段 + case_id，附 status/来源/不确定性/变更记录/渲染记录/文件清单（sha256）。
-   输出 `deck.pptx`、`deck.pdf`、`previews/*.png`、`plan.json`、`evidence_map.json`、
-   `spine.json`、`verify_report.json`、`provenance.json`、`render_record.json`、`CHANGE_LOG.md`。
+8. `scripts/make_evidence.py`：证据映射**脚本化生成**（plan + provenance + figures
+   三合一，行号溯源自动并入，无需模型撰写）；`scripts/make_result.py`：组装
+   result.json——回显 case.json 的全部 output_contract 字段 + case_id，附
+   status/来源/不确定性/变更记录/渲染记录/文件清单（sha256），**fail-closed**：
+   缺 evidence_map/provenance/verify_report/deck 时自动降级 partial 并写入
+   uncertainty，杜绝谎报完成。输出 `deck.pptx`、`deck.pdf`、`previews/*.png`、
+   `plan.json`、`evidence_map.json`、`spine.json`、`verify_report.json`、
+   `provenance.json`、`render_record.json`、`CHANGE_LOG.md`。
    每阶段产物即时落盘到 /app/output，超时也不丢已定型成果。
 
 **输入输出与适用条件**：输入 = 论文 PDF + PPTX 模板 + 约束（case.json）；输出 = 上列
@@ -64,26 +69,34 @@ deck/证据映射/PNG 预览/result.json）：
   2/2 题注检出、2/2 高置信度裁剪（题注行空白归一化匹配 + 行前缀容错）。
 - **双栏版面**（1 页双栏，右栏图+题注）：题注与裁剪正确落在右栏（高置信度）。
 
-第一版（18 文件版）经平台实测评分 72.67/100（harbor-lbg，0 运行错误），本次改进
-针对复盘确认的薄弱点：CJK 换行缺陷、无渲染视觉复核、输出未增量落盘、证据无行号、
-OCR 仅有文档无实现、备注无时长纪律、CJK 渲染字体未核验、表格裁剪误含正文。
-全部已修复并过上述矩阵；另修复题注行误匹配正文引用、表格按横线侧定向裁剪、
-图/表范围引用（1-2）误报等三类问题。
+第一版（18 文件版）经平台实测评分 72.67/100（harbor-lbg，0 运行错误），第二版
+（OCR/CJK/表格裁剪加固）平台实测 69.67。第三版不再改动提取与构建主路径，而是
+补齐评分体系中的证据缺口与可靠性兜底（见下）。
 
 核心可验证效果：
 
+- **对照基准（增益可验证性）**：`resources/benchmark.md` 给出本地代理基线对照——
+  同一案例、同一约束下，无 Skill 的朴素管线（段落直贴默认模板）为：模板占位符 0、
+  图/表呈现 0/13、备注 0/10 页、覆盖仅论文前 10 页；本 Skill 为：模板合规、
+  图/表 13/13、备注 9/9 页、主线全要素覆盖，且全部由脚本确定性保证。对照方法、
+  指标与脚本（`examples/naive_baseline.py`）随包/仓库公开，可复算。
 - **证据可回溯**：每页 sources 指向论文页码与图/表编号；数字与题注在论文中的
   **P页:L行** 命中记录随包交付（provenance.json 并入 evidence_map）；verify 脚本对
   页面数字做「论文全文逐字查找」，找不到即告警——数字改写会被发现。
+- **fail-closed 交付**：证据映射由脚本生成（不依赖模型撰写）；make_result 对缺失
+  evidence_map/provenance/verify_report/deck 的交付自动降级 partial 并写入
+  uncertainty——评测机上不可能出现「声称 complete 但证据链缺失」的交付。
 - **模板合规**：只写页面级内容，不改母版/版式/主题；占位符、页脚、主题字体按
   template.json 盘点结果使用；起始 deck 可逐页复用。
 - **版面不崩**：PIL 按真实字体度量每框换行与高度（CJK 逐字断行），自动收缩有下限，
-  删点有记录；渲染后强制视觉复核关键页；PDF/PNG 导出件与源文件一起交付，
-  换机打开有字体替换记录（含 CJK 字体族检查）。
+  删点有记录；渲染后强制视觉复核关键页；危险 Unicode 符号扫描告警；PDF/PNG 导出件
+  与源文件一起交付，换机打开有字体替换记录（含 CJK 字体族检查）。
 - **讲解可用**：备注按「过渡—口述强调—Q&A 备援—不确定标记」四段生成，30–60 秒/页，
   与页面文字分离；过短或缺备注会被核验脚本拦截。
 - **效率与稳定**：模型请求预算 ≤ 20/64，脚本全部幂等可重跑；每阶段产物即时落盘
   （900 秒超时也不丢已定型成果）；重复运行产出同版式，一切自动改动落 CHANGE_LOG。
+- **可复用与推广**：GitHub 公开仓库含 README、MIT LICENSE、`examples/`（案例生成
+  脚本、中文页级计划金标准、对照基线脚本），四案例矩阵的夹具与方法均可复现。
 
 对照说明：相对基础 Agent 的量化增益由平台在相同案例、相同模板、相同软件版本下运行
 得出，本提交不预先编造对比分数；预期增益点集中在图/表编号对齐、数字逐字一致、
