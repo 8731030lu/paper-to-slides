@@ -1,0 +1,160 @@
+{
+  "case_id": "local-demo-001",
+  "audience": "ML research seminar, familiar with sequence models",
+  "time_minutes": 12,
+  "slide_limit": 10,
+  "spine": {"question": "Can sequence transduction rely only on attention, dispensing with recurrence and convolution?", "approach": "Transformer: N = 6 layers per stack, h = 8 heads, dmodel = 512, dk = dv = 64, sinusoidal positional encodings."},
+  "meta": {
+    "footer": "Vaswani et al., NeurIPS 2017 · arXiv:1706.03762",
+    "theme_fonts": {
+      "major": {"latin": "Calibri", "ea": "Microsoft YaHei"},
+      "minor": {"latin": "Calibri", "ea": "Microsoft YaHei"}
+    },
+    "merge_notes": ["folded 'training details' into the architecture page to respect the 10-page limit; thanks merged into takeaway"],
+    "template_notes": "Template has 11 layouts; used Title Slide, Title and Content; footer placeholder idx 11; draft slide 1 reused for context page."
+  },
+  "pages": [
+    {
+      "purpose": "title",
+      "title": "Attention Is All You Need",
+      "subtitle": "Ashish Vaswani et al. — NeurIPS 2017 · arXiv:1706.03762",
+      "claim": "Attention Is All You Need",
+      "points": [],
+      "figures": [],
+      "notes": ["Welcome; this paper replaces recurrence and convolution with attention alone.", "Say: 2017 paper that reset the field; the T in BERT and GPT."],
+      "sources": [{"kind": "section", "id": "Title page", "paper_page": 1}],
+      "layout": {"name": "Title Slide", "placeholders": [{"idx": 0, "role": "title"}, {"idx": 1, "role": "subtitle"}]}
+    },
+    {
+      "purpose": "outline",
+      "title": "Roadmap",
+      "claim": "Recurrent sequential models versus the Transformer: architecture, training, results",
+      "points": [
+        {"text": "Motivation: recurrence makes computation sequential", "level": 0, "sources": [{"kind": "section", "id": "Sec. 1", "paper_page": 2}]},
+        {"text": "Architecture: encoder-decoder Transformer with attention layers (Fig. 1-2)", "level": 0, "sources": [{"kind": "figure", "id": "Fig. 1", "paper_page": 3}]},
+        {"text": "Training: 100,000 steps / 12 hours for the base model", "level": 0, "sources": [{"kind": "section", "id": "Sec. 5.3", "paper_page": 7}]},
+        {"text": "Results: state-of-the-art translation (Table 2), model variations (Table 3), parsing (Table 4)", "level": 0, "sources": [{"kind": "table", "id": "Table 2", "paper_page": 8}, {"kind": "table", "id": "Table 4", "paper_page": 10}]},
+        {"text": "Future work: other modalities and less sequential generation (Sec. 7)", "level": 0, "sources": [{"kind": "section", "id": "Sec. 7", "paper_page": 10}]}
+      ],
+      "figures": [],
+      "notes": ["Transition: one-line motivation first.", "Say: results are three independent evidence blocks, not one benchmark."],
+      "sources": [{"kind": "section", "id": "Sec. 1", "paper_page": 2}],
+      "layout": {"name": "Title and Content"}
+    },
+    {
+      "purpose": "context",
+      "title": "Why attention only?",
+      "claim": "Recurrence makes computation sequential; attention gives a constant path between positions",
+      "points": [
+        {"text": "State of the art: complex recurrent or convolutional encoder-decoder networks", "level": 0, "sources": [{"kind": "section", "id": "Sec. 1", "paper_page": 2}]},
+        {"text": "Recurrent models factor computation along symbol positions — inherently sequential", "level": 0, "sources": [{"kind": "section", "id": "Sec. 1", "paper_page": 2}]},
+        {"text": "Sequential nature prevents parallelization; with limited batching, limits training on long sequences", "level": 0, "sources": [{"kind": "section", "id": "Sec. 1", "paper_page": 2}]},
+        {"text": "Self-attention: O(1) sequential operations between any two positions", "level": 1, "sources": [{"kind": "table", "id": "Table 1", "paper_page": 6}]}
+      ],
+      "figures": [],
+      "notes": ["Transition: this page states the problem the Transformer removes.", "Say: O(1) path length is the headline number; complexity trade-off is in Table 1 (O(n2·d)).", "Q&A: if asked about long sequences, cite Table 1 restricted self-attention row."],
+      "sources": [{"kind": "section", "id": "Sec. 1", "paper_page": 2}, {"kind": "table", "id": "Table 1", "paper_page": 6}],
+      "layout": {"name": "Title and Content", "edit_existing_slide": 1, "clear_existing": true}
+    },
+    {
+      "purpose": "method",
+      "title": "Transformer architecture",
+      "claim": "Encoder-decoder built solely on stacked self-attention and feed-forward layers",
+      "points": [
+        {"text": "Encoder: N = 6 identical layers; decoder: N = 6 (with masked self-attention)", "level": 0, "sources": [{"kind": "section", "id": "Sec. 3.1", "paper_page": 3}]},
+        {"text": "Each layer: multi-head attention + position-wise feed-forward, residual + layer norm", "level": 0, "sources": [{"kind": "section", "id": "Sec. 3.1", "paper_page": 3}]},
+        {"text": "dmodel = 512 for input and output tokens; sinusoidal positional encodings add order", "level": 0, "sources": [{"kind": "section", "id": "Sec. 3.5", "paper_page": 6}]},
+        {"text": "Base: 100,000 steps / 12 hours; dropout 0.1, label smoothing 0.1", "level": 1, "sources": [{"kind": "section", "id": "Sec. 5.3", "paper_page": 7}, {"kind": "section", "id": "Sec. 5.4", "paper_page": 8}]}
+      ],
+      "figures": [
+        {"ref": "F1", "paper_page": 3, "caption_verbatim": "The Transformer - model architecture.", "display": "image", "role": "schematic", "annotation": "schematic, not experimental data"}
+      ],
+      "notes": ["Transition: from the problem to the model.", "Say: walk top-down through the diagram: encoder stack, decoder stack, cross-attention from encoder to decoder.", "Q&A: masked self-attention prevents leftward information flow in the decoder (paper p.4)."],
+      "sources": [{"kind": "figure", "id": "Fig. 1", "paper_page": 3}, {"kind": "section", "id": "Sec. 3", "paper_page": 3}],
+      "layout": {"name": "Title and Content"}
+    },
+    {
+      "purpose": "method",
+      "title": "Scaled dot-product & multi-head attention",
+      "claim": "Attention(Q, K, V) = softmax(QK^T/sqrt(d_k)) V, run h = 8 times in parallel",
+      "points": [
+        {"text": "Scale by 1/sqrt(d_k) to avoid softmax saturation at large dot products", "level": 0, "sources": [{"kind": "section", "id": "Sec. 3.2.1", "paper_page": 4}]},
+        {"text": "h = 8 parallel attention heads; dk = dv = dmodel/h = 64", "level": 0, "sources": [{"kind": "section", "id": "Sec. 3.2.2", "paper_page": 5}]},
+        {"text": "Heads attend to different positions jointly; output concatenated and projected", "level": 0, "sources": [{"kind": "section", "id": "Sec. 3.2.2", "paper_page": 5}]},
+        {"text": "Queries, keys, values; scale dot products before softmax (Eq. 1, paper p.4)", "level": 1, "sources": [{"kind": "equation", "id": "Eq. (1)", "paper_page": 4}]}
+      ],
+      "figures": [
+        {"ref": "F2", "paper_page": 4, "caption_verbatim": "(left) Scaled Dot-Product Attention. (right) Multi-Head Attention consists of several attention layers running in parallel.", "display": "image", "role": "schematic", "annotation": "schematic, not experimental data"}
+      ],
+      "notes": ["Transition: the one equation the whole paper rests on.", "Say: Q/K/V roles: query compares against keys, weights the values.", "Q&A: complexity per layer O(n2·d) — the quadratic term is the known trade-off (Table 1)."],
+      "sources": [{"kind": "figure", "id": "Fig. 2", "paper_page": 4}, {"kind": "section", "id": "Sec. 3.2", "paper_page": 4}],
+      "layout": {"name": "Title and Content"}
+    },
+    {
+      "purpose": "result",
+      "title": "Translation: new state of the art",
+      "claim": "28.4 BLEU EN-DE and 41.8 EN-FR (big), surpassing prior models — including ensembles — by more than 2.0 BLEU on EN-DE",
+      "points": [
+        {"text": "WMT 2014 EN-DE: 28.4 (big) vs 26.36 best ensemble; base 27.3 beats all prior published models", "level": 0, "sources": [{"kind": "table", "id": "Table 2", "paper_page": 8}]},
+        {"text": "WMT 2014 EN-FR: 41.8 (big) vs 41.29 best prior; base 38.1", "level": 0, "sources": [{"kind": "table", "id": "Table 2", "paper_page": 8}]},
+        {"text": "At a fraction of the training cost: big trained 3.5 days on 8 P100 GPUs; base 12 hours", "level": 0, "sources": [{"kind": "section", "id": "Sec. 6.1", "paper_page": 8}]},
+        {"text": "BLEU scores on newstest2014 tests", "level": 1, "sources": [{"kind": "table", "id": "Table 2", "paper_page": 8}]}
+      ],
+      "figures": [
+        {"ref": "T2", "paper_page": 8, "caption_verbatim": "The Transformer achieves better BLEU scores than previous state-of-the-art models on the English-to-German and English-to-French newstest2014 tests at a fraction of the training cost.", "display": "image", "role": "experimental_data", "annotation": ""}
+      ],
+      "notes": ["Transition: now the evidence.", "Say: read the two bold rows; the cost column is the second punchline.", "Q&A: if asked about ensembles — paper beats them without ensembling."],
+      "sources": [{"kind": "table", "id": "Table 2", "paper_page": 8}, {"kind": "section", "id": "Sec. 6.1", "paper_page": 8}],
+      "layout": {"name": "Title and Content"}
+    },
+    {
+      "purpose": "result",
+      "title": "Ablations: what matters",
+      "claim": "Single-head attention is 0.9 BLEU worse than the best setting; model size and dropout matter most",
+      "points": [
+        {"text": "Single-head attention: 0.9 BLEU worse than the best setting (Table 3 rows A)", "level": 0, "sources": [{"kind": "table", "id": "Table 3", "paper_page": 9}]},
+        {"text": "Reducing attention key size dk hurts model quality", "level": 0, "sources": [{"kind": "section", "id": "Sec. 6.2", "paper_page": 9}]},
+        {"text": "Bigger models are better; dropout is very helpful in avoiding over-fitting", "level": 0, "sources": [{"kind": "section", "id": "Sec. 6.2", "paper_page": 9}]},
+        {"text": "Learned positional embeddings: nearly identical results to sinusoids", "level": 1, "sources": [{"kind": "section", "id": "Sec. 6.2", "paper_page": 9}]}
+      ],
+      "figures": [
+        {"ref": "T3", "paper_page": 9, "caption_verbatim": "Variations on the Transformer architecture. Unlisted values are identical to those of the base model. All metrics are on the English-to-German translation development set, newstest2013. Listed perplexities are per-wordpiece, according to our byte-pair encoding, and should not be compared to per-word perplexities.", "display": "image", "role": "experimental_data", "annotation": ""}
+      ],
+      "notes": ["Transition: robustness, not just headline numbers.", "Say: per-wordpiece perplexities are not comparable to per-word ones — condition before reading the table.", "Q&A: single-head vs 16-head gap is modest but consistent (0.9 BLEU)."],
+      "sources": [{"kind": "table", "id": "Table 3", "paper_page": 9}, {"kind": "section", "id": "Sec. 6.2", "paper_page": 9}],
+      "layout": {"name": "Title and Content"}
+    },
+    {
+      "purpose": "result",
+      "title": "Generalization: constituency parsing",
+      "claim": "4-layer Transformer (dmodel = 1024) reaches 92.7 F1 on WSJ Section 23 — generalization beyond translation",
+      "points": [
+        {"text": "WSJ portion of the Penn Treebank, about 40K training sentences; output much longer than input", "level": 0, "sources": [{"kind": "section", "id": "Sec. 6.3", "paper_page": 9}]},
+        {"text": "Semi-supervised: + larger high-confidence and BerkleyParser corpora, about 17M sentences", "level": 0, "sources": [{"kind": "section", "id": "Sec. 6.3", "paper_page": 9}]},
+        {"text": "92.7 F1 semi-supervised vs 90.4 best discriminative parser (Table 4)", "level": 0, "sources": [{"kind": "table", "id": "Table 4", "paper_page": 10}, {"kind": "section", "id": "Sec. 6.2", "paper_page": 9}]},
+        {"text": "RNN seq2seq models had not attained SOTA in small-data regimes — attention model does", "level": 1, "sources": [{"kind": "section", "id": "Sec. 6.3", "paper_page": 9}]}
+      ],
+      "figures": [
+        {"ref": "T4", "paper_page": 10, "caption_verbatim": "The Transformer generalizes well to English constituency parsing (Results are on Section 23 of WSJ)", "display": "image", "role": "experimental_data", "annotation": ""}
+      ],
+      "notes": ["Transition: same architecture, different task, no recurrence.", "Say: 40K sentences is the small-data regime; semi-supervised adds about 17M.", "Q&A: parser hyper-parameters largely unchanged from the translation base (paper p.9)."],
+      "sources": [{"kind": "table", "id": "Table 4", "paper_page": 10}, {"kind": "section", "id": "Sec. 6.3", "paper_page": 9}],
+      "layout": {"name": "Title and Content"}
+    },
+    {
+      "purpose": "takeaway",
+      "title": "Takeaways and limits",
+      "claim": "Attention alone reaches state of the art in translation and parsing at a fraction of the training cost",
+      "points": [
+        {"text": "New state of the art: 28.4 BLEU English-to-German, 41.8 English-to-French, 92.7 parsing F1", "level": 0, "sources": [{"kind": "table", "id": "Table 2", "paper_page": 8}, {"kind": "table", "id": "Table 4", "paper_page": 10}, {"kind": "section", "id": "Sec. 7", "paper_page": 10}]},
+        {"text": "More parallelizable; base model trained in 12 hours", "level": 0, "sources": [{"kind": "section", "id": "Sec. 1", "paper_page": 1}, {"kind": "section", "id": "Sec. 5.3", "paper_page": 7}]},
+        {"text": "Future work: extend to other modalities (images, audio, video); generation less sequential", "level": 0, "sources": [{"kind": "section", "id": "Sec. 7", "paper_page": 10}]},
+        {"text": "Per-wordpiece perplexities are not comparable to per-word perplexities", "level": 1, "sources": [{"kind": "table", "id": "Table 3", "paper_page": 9}]}
+      ],
+      "figures": [],
+      "notes": ["Transition: close the loop.", "Say: future work the paper suggests — applying attention to other modalities (paper Sec. 7).", "Unknown: the paper does not report variance across seeds."],
+      "sources": [{"kind": "section", "id": "Sec. 7", "paper_page": 10}],
+      "layout": {"name": "Title and Content"}
+    }
+  ]
+}

@@ -46,6 +46,7 @@ CAPTION_RE_COMPACT = re.compile(
     re.IGNORECASE,
 )
 NUM_ONLY_RE = re.compile(r"^[\d\s.,+\-−±%()]*$")
+NUM_RE = re.compile(r"\d[\d,]*\.?\d*\s*[%±×]?")
 
 
 def run(cmd, **kw):
@@ -546,6 +547,37 @@ def ocr_pages(outdir, pdf, n, dpi, warnings, ocr_cmd=None):
                    "width": (W or 0) * sc, "height": (H or 0) * sc}
     (outdir / "paper.txt").write_text("\f".join(pages), encoding="utf-8")
     warnings.append(f"OCR via tesseract ({lang}): text layer and word boxes rebuilt from page renders")
+
+
+def ocr_crop_text(crop_img, figures_dir, fname, ocr_cmd=None):
+    """OCR a cropped table image so its in-image numbers become checkable.
+
+    Returns the OCR text or None when the tool/language data is unavailable
+    (the record then simply carries no ocr_text).
+    """
+    tess = ocr_cmd or shutil.which("tesseract")
+    if not tess:
+        return None
+    try:
+        lp = run([tess, "--list-langs"], timeout=30)
+        avail = set((lp.stdout or "").split())
+    except Exception:
+        return None
+    want = [l for l in ("chi_sim", "eng") if l in avail]
+    if not want:
+        return None
+    png = figures_dir / f".ocr_{fname}"
+    try:
+        crop_img.save(str(png))
+        p = run([tess, str(png), "-", "-l", "+".join(want), "--psm", "6"], timeout=180)
+        return p.stdout or None
+    except Exception:
+        return None
+    finally:
+        try:
+            png.unlink()
+        except OSError:
+            pass
     return pages, bbox
 
 
@@ -756,6 +788,11 @@ def main():
             crop.save(str(figures_dir / fname))
             rec.update(file=f"figures/{fname}", ink_fraction=round(frac, 4),
                        crop_points=box_pt, crop_side=how)
+            if is_table:
+                ocr_text = ocr_crop_text(crop, figures_dir, fname, args.ocr_cmd)
+                if ocr_text:
+                    rec["ocr_text"] = ocr_text.strip()[:2000]
+                    rec["ocr_numbers"] = NUM_RE.findall(ocr_text)
             fig_records.append(rec)
     else:
         reason = "no PIL" if not HAS_PIL else "no word boxes"

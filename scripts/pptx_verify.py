@@ -235,6 +235,28 @@ def main():
                         "", cap, flags=re.IGNORECASE)
                     if cap_stripped[:40] not in cap_rec and cap_rec[:40] not in cap_stripped:
                         issues.append(f"caption for {ref} differs from extraction record: {cap_rec[:40]}")
+                # schematic labelling, both directions (heuristic, figures only)
+                sc_strong = re.compile(
+                    r"architecture|diagram|overview|illustration|schematic|pipeline|"
+                    r"示意|结构|框架|架构|流程|模块", re.IGNORECASE)
+                sc_weak = re.compile(r"attention|mechanism|flow|注意力|机制", re.IGNORECASE)
+                if rec.get("kind") == "figure":
+                    if f.get("role") == "schematic" and not (sc_strong.search(cap_rec or cap)
+                                                             or sc_weak.search(cap_rec or cap)):
+                        issues.append(f"{ref} marked schematic but caption shows no schematic marker: "
+                                      f"{(cap_rec or cap)[:50]}")
+                    if f.get("role") != "schematic" and sc_strong.search(cap_rec or cap) and cap:
+                        issues.append(f"{ref} caption suggests schematic "
+                                      f"({sc_strong.search(cap_rec or cap).group(0)}) but role is not schematic")
+                # numbers inside the table image: each must exist in the paper text
+                # (absent -> possible wrong/partial crop; visual-check the crop)
+                ocr_nums = rec.get("ocr_numbers") or []
+                if ocr_nums and paper_text:
+                    stray = [n for n in ocr_nums
+                             if re.sub(r"[.,]", "", n) not in paper_text.replace(",", "")][:6]
+                    if stray:
+                        issues.append(f"table image {ref} contains numbers absent from paper text "
+                                      f"(crop check): {stray}")
         for pt in page.get("points") or []:
             for num in NUM_RE.findall(pt.get("text", "")):
                 found, pg, li = locate(num)
