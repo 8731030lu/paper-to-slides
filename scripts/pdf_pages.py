@@ -792,7 +792,9 @@ def main():
                 ocr_text = ocr_crop_text(crop, figures_dir, fname, args.ocr_cmd)
                 if ocr_text:
                     rec["ocr_text"] = ocr_text.strip()[:2000]
-                    rec["ocr_numbers"] = NUM_RE.findall(ocr_text)
+                    rec["ocr_numbers"] = [
+                        n.strip() for n in NUM_RE.findall(ocr_text)
+                        if sum(ch.isdigit() for ch in n) >= 2]
             fig_records.append(rec)
     else:
         reason = "no PIL" if not HAS_PIL else "no word boxes"

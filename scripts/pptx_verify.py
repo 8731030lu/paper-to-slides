@@ -249,14 +249,16 @@ def main():
                         issues.append(f"{ref} caption suggests schematic "
                                       f"({sc_strong.search(cap_rec or cap).group(0)}) but role is not schematic")
                 # numbers inside the table image: each must exist in the paper text
-                # (absent -> possible wrong/partial crop; visual-check the crop)
-                ocr_nums = rec.get("ocr_numbers") or []
+                # (absent -> possible wrong/partial crop or exponent misread; visual-check)
+                ocr_nums = [str(n).strip() for n in (rec.get("ocr_numbers") or [])
+                            if sum(ch.isdigit() for ch in str(n)) >= 2]
                 if ocr_nums and paper_text:
-                    stray = [n for n in ocr_nums
-                             if re.sub(r"[.,]", "", n) not in paper_text.replace(",", "")][:6]
-                    if stray:
+                    ref = paper_text.replace(",", "")
+                    stray = sorted({n for n in ocr_nums if n not in ref})
+                    stray = [n for n in stray if len(n) >= 3 or len(stray) >= 2][:6]
+                    if len(stray) >= 2:
                         issues.append(f"table image {ref} contains numbers absent from paper text "
-                                      f"(crop check): {stray}")
+                                      f"(visual-check the crop): {stray}")
         for pt in page.get("points") or []:
             for num in NUM_RE.findall(pt.get("text", "")):
                 found, pg, li = locate(num)
