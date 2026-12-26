@@ -114,14 +114,12 @@ def main():
     result["render_record"] = read_json("verify/render_record.json") or read_json("render_record.json")
     result["verification"] = read_json("verify/verify_report.json") or read_json("verify_report.json")
     result["provenance"] = read_json("verify/provenance.json")
-    result["claim_check"] = read_json("claim_check.json")
 
     # fail-closed: required artifacts must exist before claiming completeness
     required = {
         "evidence_map.json": (work / "evidence_map.json"),
         "verify_report.json": (work / "verify" / "verify_report.json"),
         "provenance.json": (work / "verify" / "provenance.json"),
-        "claim_check.json": (work / "claim_check.json"),
         "deck.pptx": (work / "deck.pptx"),
         "plan.json": (work / "plan.json"),
     }

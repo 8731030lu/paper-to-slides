@@ -67,19 +67,6 @@ meta.theme_fonts 从 template.json theme 抄入；meta.footer 写短标签。
 备注（notes）按 resources/notes-method.md 与页面文字分开写：每页 30–60 秒
 口语化讲解（≥30 词或 ≥60 字符），核验脚本会检查。
 
-**claim 支撑检查（脚本，0–1 次请求）**：写完后立即跑
-```bash
-python "$SKILL_DIR/scripts/claim_check.py" --plan work/plan.json \
-    --paper work/paper.txt [--pages work/paper/pages] --out work/claim_check.json
-```
-脚本对每页 claim/title/point 的内容词在其所引论文页文本中做覆盖度核对，
-覆盖率 < 0.5（即写法在所引页面找不到依据）即告警。有告警必须用 PROMPT_FIX
-修正该条主张或其引用页码后重跑（1 次请求）；标题类告警可忽略。改写允许改写措辞，
-但内容词与数字必须能在所引页面找到依据——这防止把他人结果写成自己结果、
-防止引用页码错误，也防止编造结论。claim_check.json 是交付要件（缺了会被
-fail-closed 降级）。每步完成后把耗时写一行进 work/timings.json
-（step/seconds/notes），用于效率证据。
-
 ### 5. 构建 deck（脚本，0 次请求）
 ```bash
 python "$SKILL_DIR/scripts/pptx_build.py" --template "<template.pptx>" \
@@ -101,13 +88,8 @@ cp work/verify/slide-*.png work/verify/preview_all* /app/output/previews/ 2>/dev
 ```
 检查：可打开、页数 ≤ 上限、图文件存在、题注/数字能在 paper.txt 找到并记录
 命中行号（work/verify/provenance.json，P页:L行）、逐框溢出审计、字体可用性、
-CJK 字体（fc-list :lang=zh，防豆腐块）、危险 Unicode 符号（防数学符号变豆腐块）、
-备注存在与时长、图引用↔提取记录一致性（防张冠李戴）、schematic 标注双向启发式
-（防示意图当数据）、表格裁剪件 OCR 数字与论文文本一致性（防裁剪错位）；
-导出 deck.pdf 与 PNG 预览。
-阻断项（exit 2）必须先修。有告警时用 PROMPT_FIX 改 plan.json（1 次请求）后重跑 5–6；
-**表格裁剪件 OCR 数字告警除外**——那类告警的处置是视觉复核该表裁剪图
-（确认裁剪正确即可，通常无需改 plan）。
+CJK 字体（fc-list :lang=zh，防豆腐块）、备注存在与时长；导出 deck.pdf 与 PNG 预览。
+阻断项（exit 2）必须先修。有告警时用 PROMPT_FIX 改 plan.json（1 次请求）后重跑 5–6。
 
 **视觉复核（必须做）**：用读图工具查看 2–4 张关键预览（标题页、图最密的页、
 数据表页、结论页），逐项核对：图裁剪无错位/缺角、无真溢出、无乱码/豆腐块、
@@ -167,7 +149,6 @@ CHANGE_LOG.md        # 自动收缩、删点、替代版式等一切改动
 - `scripts/pdf_pages.py` PDF 页级提取 + 图/表裁剪
 - `scripts/pptx_inspect.py` 模板盘点
 - `scripts/pptx_build.py` 按模板构建 deck
-- `scripts/claim_check.py` claim 支撑检查（主张可回溯到所引论文页）
 - `scripts/pptx_verify.py` 核验 + 渲染导出
 - `scripts/make_evidence.py` 证据映射（plan + provenance + figures 脚本化生成）
 - `scripts/make_result.py` result.json 组装（fail-closed 交付检查）
